@@ -21,11 +21,9 @@ struct TimerMetrics {
     var titleSize: CGFloat { isRegular ? 64 : 50 }
     var primaryButtonHeight: CGFloat { isRegular ? 72 : 54 }
     var resetButtonHeight: CGFloat { isRegular ? 60 : 48 }
-    var settingsButtonSize: CGFloat { isRegular ? 52 : 44 }
 
     var roundFont: Font { isRegular ? .title.weight(.semibold) : .title2.weight(.semibold) }
     var primaryButtonFont: Font { isRegular ? .title3.weight(.bold) : .headline.weight(.bold) }
-    var settingsButtonFont: Font { isRegular ? .title2.weight(.semibold) : .title3.weight(.semibold) }
 }
 
 extension Color {

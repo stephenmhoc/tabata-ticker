@@ -90,6 +90,12 @@ final class TabataLiveActivityController {
     // Requesting again on the next phase change is what lets an activity appear once the app reaches
     // the foreground, so only the first failure of an attempt is worth reporting.
     private func reportRequestFailure(_ error: any Error) {
+        // Expected whenever a workout starts or changes phase with the app in the background, which
+        // the retry above exists for, so it is not a failure worth reporting.
+        if case .visibility? = error as? ActivityAuthorizationError {
+            return
+        }
+
         guard !didReportRequestFailure else {
             return
         }
@@ -121,6 +127,7 @@ private extension TabataLiveActivityAttributes.ContentState {
         nextText = presentation.nextText
         summaryText = state.phase == .complete ? presentation.phoneRoundText : nil
         isRunning = state.isRunning
+        isCountdown = state.phase == .countdown
         phaseIconName = Self.iconName(for: state)
 
         // The exact phase boundaries, not a rounded remaining count, because the system renders the
@@ -136,7 +143,6 @@ private extension TabataLiveActivityAttributes.ContentState {
             pausedAt = now
         }
 
-        workoutEndsAt = now.addingTimeInterval(Self.workoutRemainingDuration(for: state, now: now))
         tintRed = tint.red
         tintGreen = tint.green
         tintBlue = tint.blue
@@ -154,31 +160,6 @@ private extension TabataLiveActivityAttributes.ContentState {
             return "wind"
         case .idle, .countdown, .complete:
             return "timer"
-        }
-    }
-
-    private static func workoutRemainingDuration(for state: TabataState, now: Date) -> TimeInterval {
-        if state.phase == .countdown {
-            return state.remaining(at: now) + state.config.totalDuration
-        }
-
-        guard state.isRunning, state.isWorkoutPhase else {
-            return state.remaining(at: now)
-        }
-
-        let phaseRemaining = state.remaining(at: now)
-        let fullFutureRoundDuration = state.config.workDuration + state.config.restDuration
-
-        switch state.phase {
-        case .work:
-            return phaseRemaining
-                + TimeInterval(max(0, state.config.rounds - state.round)) * fullFutureRoundDuration
-        case .rest:
-            return phaseRemaining
-                + TimeInterval(max(0, state.config.rounds - state.round)) * state.config.workDuration
-                + TimeInterval(max(0, state.config.rounds - state.round - 1)) * state.config.restDuration
-        case .idle, .countdown, .complete:
-            return 0
         }
     }
 }

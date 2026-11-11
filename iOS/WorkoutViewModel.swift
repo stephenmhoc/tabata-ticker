@@ -1,4 +1,5 @@
 import AVFoundation
+import CallKit
 import Observation
 import Sentry
 import SwiftUI
@@ -19,6 +20,7 @@ final class WorkoutViewModel {
     private let connectivity = PhoneConnectivity()
     private let cuePerformer = PhoneCuePerformer()
     private let liveActivityController = TabataLiveActivityController()
+    private let callMonitor = CallMonitor()
     @ObservationIgnored
     private var lastCountdownCue: CountdownCue?
     @ObservationIgnored
@@ -94,6 +96,19 @@ final class WorkoutViewModel {
         publishState()
         syncRunningState()
         TabataShortcuts.updateAppShortcutParameters()
+        callMonitor.onCallStarted = { [weak self] in
+            self?.pauseForCall()
+        }
+    }
+
+    // A workout that kept counting through a phone call would finish without the user. The
+    // countdown can't be paused, so it is cancelled instead.
+    private func pauseForCall() {
+        if state.phase == .countdown {
+            reset()
+        } else {
+            pause()
+        }
     }
 
     // Swiping a Live Activity away ends it, and iOS only allows a new one while the app is in front,
@@ -227,8 +242,10 @@ final class WorkoutViewModel {
 
     private func handle(_ payload: WatchCommandPayload) {
         guard payload.isFresh(at: Date()) else {
-            // The watch acted on this alone, so it needs telling what is really happening.
-            publishState()
+            // The watch already acted on this alone, so it may need telling what is really happening.
+            if payload.correctsWatchWhenStale(phoneState: state) {
+                publishState()
+            }
             return
         }
 
@@ -316,7 +333,7 @@ final class WorkoutViewModel {
                 }
 
                 self.tick(now: Date())
-                try? await Task.sleep(nanoseconds: 200_000_000)
+                try? await Task.sleep(for: .seconds(self.state.nextTickDelay(at: Date())), tolerance: .milliseconds(10))
             }
         }
     }
@@ -364,6 +381,41 @@ final class WorkoutViewModel {
         lastCountdownCue = TabataCuePolicy.countdownCue(in: state, now: now)
         syncRunningState()
         publishState()
+    }
+}
+
+// Watches for phone calls rather than audio interruptions, because Siri, Announce Notifications and
+// dictation interrupt the audio too and must not stop the workout. Each call counts once, and only
+// if it is first seen before it connects, so a call already under way when the app launches or the
+// workout is started or resumed doesn't stop it when it is later put on hold or taken off.
+@MainActor
+private final class CallMonitor: NSObject, CXCallObserverDelegate {
+    var onCallStarted: (() -> Void)?
+    private let observer = CXCallObserver()
+    private var activeCalls: Set<UUID> = []
+
+    override init() {
+        super.init()
+        observer.setDelegate(self, queue: .main)
+    }
+
+    nonisolated func callObserver(_ callObserver: CXCallObserver, callChanged call: CXCall) {
+        let id = call.uuid
+        let hasEnded = call.hasEnded
+        let hasConnected = call.hasConnected
+
+        // Delivered on the main queue, as set above.
+        MainActor.assumeIsolated {
+            callChanged(id, hasEnded: hasEnded, hasConnected: hasConnected)
+        }
+    }
+
+    private func callChanged(_ id: UUID, hasEnded: Bool, hasConnected: Bool) {
+        if hasEnded {
+            activeCalls.remove(id)
+        } else if activeCalls.insert(id).inserted, !hasConnected {
+            onCallStarted?()
+        }
     }
 }
 

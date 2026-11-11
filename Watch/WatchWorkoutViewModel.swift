@@ -22,6 +22,13 @@ final class WatchWorkoutViewModel {
     private var didActivate = false
     @ObservationIgnored
     private var tickTask: Task<Void, Never>?
+    // Set when the watch starts a workout and cleared once the phone is seen running one, so the
+    // phone's idle state can't wipe a workout it never heard about. Known limits: if the phone takes
+    // the workout up and ends it before its running state reaches the watch, the watch keeps going
+    // until it finishes or is reset here; and phone settings changed during a watch-alone workout
+    // arrive with the phone's next publish that the watch accepts.
+    @ObservationIgnored
+    private var startedAlone = false
 
     init(defaults: UserDefaults = .standard) {
         let settingsStore = TabataSettingsStore(defaults: defaults)
@@ -90,6 +97,9 @@ final class WatchWorkoutViewModel {
 
     func toggleRunning() {
         let command = nextRunningCommand
+        if command == .start {
+            startedAlone = true
+        }
         now = Date()
         engine.toggleRunning(now: now)
         state = engine.state
@@ -100,6 +110,7 @@ final class WatchWorkoutViewModel {
     }
 
     func reset() {
+        startedAlone = false
         now = Date()
         engine.reset()
         state = engine.state
@@ -108,20 +119,18 @@ final class WatchWorkoutViewModel {
         connectivity.send(WatchCommandPayload(command: .reset, soundsEnabled: nil))
     }
 
-    func setSoundsEnabled(_ enabled: Bool) {
-        now = Date()
-        engine.updateSettings { $0.soundsEnabled = enabled }
-        state = engine.state
-        settingsStore.save(state.settings)
-        lastCountdownCue = nil
-        syncRunningState()
-        connectivity.send(WatchCommandPayload(command: .setSoundsEnabled, soundsEnabled: enabled))
-    }
-
     // The phone's update can beat the next local tick to a phase boundary, so a transition is cued
     // here as well as in tick. Whichever sees it first moves the state on, so it only plays once.
     // Only a running timer cues: state cached from an old workout must not buzz at launch.
     private func receive(_ newState: TabataState) {
+        guard TabataSyncPolicy.watchAccepts(newState, watchState: state, watchStartedAlone: startedAlone) else {
+            return
+        }
+
+        if newState.phase == .countdown || newState.isWorkoutPhase {
+            startedAlone = false
+        }
+
         let oldState = state
         now = Date()
         settingsStore.save(newState.settings)
@@ -181,7 +190,7 @@ final class WatchWorkoutViewModel {
                 }
 
                 self.tick(now: Date())
-                try? await Task.sleep(nanoseconds: 500_000_000)
+                try? await Task.sleep(for: .seconds(self.state.nextTickDelay(at: Date())), tolerance: .milliseconds(10))
             }
         }
     }
@@ -192,9 +201,12 @@ final class WatchWorkoutViewModel {
     }
 }
 
+// The delegate callbacks can arrive on any queue, so each one hops to the main actor before touching
+// the session it holds.
+@MainActor
 private final class WatchRuntimeSessionController: NSObject, WKExtendedRuntimeSessionDelegate {
     private var session: WKExtendedRuntimeSession?
-    private var restartWorkItem: DispatchWorkItem?
+    private var restartTask: Task<Void, Never>?
     private var wantsSession = false
 
     func setRunning(_ isRunning: Bool) {
@@ -203,21 +215,19 @@ private final class WatchRuntimeSessionController: NSObject, WKExtendedRuntimeSe
         if isRunning {
             start()
         } else {
-            restartWorkItem?.cancel()
-            restartWorkItem = nil
+            restartTask?.cancel()
+            restartTask = nil
             stop()
         }
     }
 
     private func start() {
-        // Every path here is on the main thread, including the delayed restart below.
-        let isActive = MainActor.assumeIsolated { WKApplication.shared().applicationState == .active }
-        guard session == nil, isActive else {
+        guard session == nil, WKApplication.shared().applicationState == .active else {
             return
         }
 
-        restartWorkItem?.cancel()
-        restartWorkItem = nil
+        restartTask?.cancel()
+        restartTask = nil
         let session = WKExtendedRuntimeSession()
         session.delegate = self
         self.session = session
@@ -229,37 +239,44 @@ private final class WatchRuntimeSessionController: NSObject, WKExtendedRuntimeSe
         session = nil
     }
 
-    func extendedRuntimeSessionDidStart(_ extendedRuntimeSession: WKExtendedRuntimeSession) {}
+    nonisolated func extendedRuntimeSessionDidStart(_ extendedRuntimeSession: WKExtendedRuntimeSession) {}
 
-    func extendedRuntimeSessionWillExpire(_ extendedRuntimeSession: WKExtendedRuntimeSession) {}
+    nonisolated func extendedRuntimeSessionWillExpire(_ extendedRuntimeSession: WKExtendedRuntimeSession) {}
 
-    func extendedRuntimeSession(
+    nonisolated func extendedRuntimeSession(
         _ extendedRuntimeSession: WKExtendedRuntimeSession,
         didInvalidateWith reason: WKExtendedRuntimeSessionInvalidationReason,
         error: (any Error)?
     ) {
-        guard session === extendedRuntimeSession else {
+        let invalidated = ObjectIdentifier(extendedRuntimeSession)
+
+        Task { @MainActor in
+            sessionDidInvalidate(invalidated)
+        }
+    }
+
+    private func sessionDidInvalidate(_ invalidated: ObjectIdentifier) {
+        guard let session, ObjectIdentifier(session) == invalidated else {
             return
         }
 
-        session = nil
+        self.session = nil
         if wantsSession {
             scheduleRestart()
         }
     }
 
     private func scheduleRestart() {
-        restartWorkItem?.cancel()
+        restartTask?.cancel()
+        restartTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
 
-        let workItem = DispatchWorkItem { [weak self] in
-            guard let self, self.wantsSession, self.session == nil else {
+            guard !Task.isCancelled, let self, self.wantsSession, self.session == nil else {
                 return
             }
 
             self.start()
         }
-        restartWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: workItem)
     }
 }
 

@@ -8,11 +8,12 @@ struct TabataLiveActivityAttributes: ActivityAttributes {
         var nextText: String?
         var summaryText: String?
         var isRunning: Bool
+        // Optional so content encoded by an earlier build, without it, still decodes.
+        var isCountdown: Bool?
         var phaseIconName: String
         var startsAt: Date
         var endsAt: Date
         var pausedAt: Date?
-        var workoutEndsAt: Date
         var tintRed: Double
         var tintGreen: Double
         var tintBlue: Double

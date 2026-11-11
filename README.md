@@ -2,11 +2,13 @@
 
 Minimal native SwiftUI iOS and watchOS Tabata timer.
 
-- Default workout: 8 rounds of 20 seconds work and 10 seconds rest, plus up to three custom presets.
+- Default workout, "Classic": 8 rounds of 20 seconds work and 10 seconds rest, plus up to three custom presets.
 - iPhone owns the timer.
-- Watch mirrors the timer and sends start, pause, reset, and sound commands.
+- Watch mirrors the timer and sends start, pause, resume, reset, and preset commands. Out of the phone's reach the watch runs the workout on its own, and the idle phone doesn't reset it when they reconnect; a workout running on the phone still takes over.
+- A phone call pauses a running workout, or cancels the start countdown.
 - Sounds beep during the final 5 work seconds and final 3 rest seconds, and work, rest and finish each have their own cue.
 - Watch pairs sound cues with haptics.
+- With a hardware keyboard: Space starts, pauses or resumes, ⌘R resets, ⌘, opens Settings.
 
 Build:
 

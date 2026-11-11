@@ -7,11 +7,11 @@ struct PresetEditorView: View {
     private static let restRange = TabataConfig.restSecondsRange
     private static let roundsRange = TabataConfig.roundsRange
 
-    let title: String
-    let saveTitle: String
     let existingPresetID: String?
     let canCreatePreset: Bool
     let onSave: (TabataConfig, String?) -> Bool
+    private let initialConfig: TabataConfig
+    private let initialName: String
 
     @State private var name: String
     @State private var workSeconds: Int
@@ -19,18 +19,16 @@ struct PresetEditorView: View {
     @State private var rounds: Int
     @State private var showsSaveError = false
     @FocusState private var isNamingPreset: Bool
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     init(
-        title: String,
-        saveTitle: String,
         initialConfig: TabataConfig,
         initialName: String?,
         existingPresetID: String?,
         canCreatePreset: Bool,
         onSave: @escaping (TabataConfig, String?) -> Bool
     ) {
-        self.title = title
-        self.saveTitle = saveTitle
         self.existingPresetID = existingPresetID
         self.canCreatePreset = canCreatePreset
         self.onSave = onSave
@@ -38,15 +36,15 @@ struct PresetEditorView: View {
         _workSeconds = State(initialValue: Self.clamped(initialConfig.workSeconds, to: Self.workRange))
         _restSeconds = State(initialValue: Self.clamped(initialConfig.restSeconds, to: Self.restRange))
         _rounds = State(initialValue: Self.clamped(initialConfig.rounds, to: Self.roundsRange))
+        self.initialName = initialName ?? ""
+        // Clamped to the same ranges as the controls, so an untouched preset compares unchanged.
+        self.initialConfig = initialConfig.clamped
     }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(title)
-                        .font(.system(.largeTitle, design: .rounded).weight(.black))
-
                     // Empty means the preset keeps showing its timings, so the field is optional rather
                     // than something to fill in before saving.
                     TextField("Name (optional)", text: $name)
@@ -65,7 +63,7 @@ struct PresetEditorView: View {
                     Text("\(config.presetName) · \(TabataClock.text(seconds: Int(config.totalDuration.rounded()))) total")
                         .font(.headline.weight(.semibold))
                         .monospacedDigit()
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(.white.opacity(secondaryOpacity))
                 }
                 .foregroundStyle(.white)
 
@@ -113,26 +111,39 @@ struct PresetEditorView: View {
                 if let validationText {
                     Text(validationText)
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.76))
+                        .foregroundStyle(.white.opacity(secondaryOpacity))
                 }
-
-                Button {
-                    showsSaveError = !onSave(config, TabataPreset.sanitizedName(name))
-                } label: {
-                    Text(saveTitle)
-                        .frame(maxWidth: .infinity, minHeight: 54)
-                }
-                .buttonStyle(.glassProminent)
-                .foregroundStyle(.black)
-                .font(.headline.weight(.bold))
-                .disabled(!canSave)
             }
         }
         .scrollDismissesKeyboard(.interactively)
+        // A swipe down would otherwise throw edits away without asking; Cancel still does.
+        .interactiveDismissDisabled(hasChanges)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel") {
+                    dismiss()
+                }
+            }
+
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Save") {
+                    showsSaveError = !onSave(config, TabataPreset.sanitizedName(name))
+                }
+                .disabled(!canSave)
+            }
+        }
     }
 
     private var config: TabataConfig {
         TabataConfig.preset(workSeconds: workSeconds, restSeconds: restSeconds, rounds: rounds)
+    }
+
+    private var hasChanges: Bool {
+        config != initialConfig || name != initialName
+    }
+
+    private var secondaryOpacity: Double {
+        colorSchemeContrast == .increased ? 1 : 0.85
     }
 
     private var canSave: Bool {
@@ -195,7 +206,7 @@ private struct PresetValueControl: View {
                 Button(action: onDecrement) {
                     Image(systemName: "minus")
                         .font(.headline.weight(.black))
-                        .frame(width: 42, height: 42)
+                        .frame(width: 44, height: 44)
                 }
                 .buttonStyle(.glass)
                 .foregroundStyle(glassControlForeground)
@@ -206,13 +217,28 @@ private struct PresetValueControl: View {
                 Button(action: onIncrement) {
                     Image(systemName: "plus")
                         .font(.headline.weight(.black))
-                        .frame(width: 42, height: 42)
+                        .frame(width: 44, height: 44)
                 }
                 .buttonStyle(.glass)
                 .foregroundStyle(glassControlForeground)
                 .disabled(incrementDisabled)
                 .buttonRepeatBehavior(.enabled)
                 .accessibilityLabel("Increase \(title)")
+            }
+        }
+        // VoiceOver hears one control that says its value and changes it with a swipe up or down,
+        // rather than two buttons that never say what they changed it to.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(value)
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment where !incrementDisabled:
+                onIncrement()
+            case .decrement where !decrementDisabled:
+                onDecrement()
+            default:
+                break
             }
         }
     }

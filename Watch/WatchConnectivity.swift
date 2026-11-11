@@ -15,7 +15,6 @@ final class WatchConnectivity: NSObject, WCSessionDelegate {
         let session = WCSession.default
         session.delegate = self
         session.activate()
-        deliver(session.receivedApplicationContext)
     }
 
     func send(_ command: WatchCommandPayload) {
@@ -42,7 +41,15 @@ final class WatchConnectivity: NSObject, WCSessionDelegate {
         _ session: WCSession,
         activationDidCompleteWith activationState: WCSessionActivationState,
         error: (any Error)?
-    ) {}
+    ) {
+        // The last context the phone sent while this app wasn't running is only readable once
+        // activation has finished.
+        guard activationState == .activated else {
+            return
+        }
+
+        receive(session.receivedApplicationContext)
+    }
 
     nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
         receive(applicationContext)
@@ -64,18 +71,6 @@ final class WatchConnectivity: NSObject, WCSessionDelegate {
         Task { @MainActor in
             apply(state: state, catalog: catalog, revision: revision)
         }
-    }
-
-    private func deliver(_ dictionary: [String: Any]) {
-        guard let state = TabataState.fromPayloadDictionary(dictionary) else {
-            return
-        }
-
-        apply(
-            state: state,
-            catalog: TabataState.catalogFromPayloadDictionary(dictionary),
-            revision: TabataState.revisionFromPayloadDictionary(dictionary)
-        )
     }
 
     // A phone that predates preset syncing sends the state on its own, so the catalog is optional.

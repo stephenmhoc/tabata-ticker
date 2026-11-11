@@ -14,7 +14,7 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "94A1BA998316E31820542BB7"
+               BlueprintIdentifier = "CB1D9F51CD8729A122419A0F"
                BuildableName = "Tabata.app"
                BlueprintName = "Tabata"
                ReferencedContainer = "container:Tabata.xcodeproj">
@@ -30,7 +30,7 @@
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "94A1BA998316E31820542BB7"
+            BlueprintIdentifier = "CB1D9F51CD8729A122419A0F"
             BuildableName = "Tabata.app"
             BlueprintName = "Tabata"
             ReferencedContainer = "container:Tabata.xcodeproj">
@@ -53,7 +53,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "94A1BA998316E31820542BB7"
+            BlueprintIdentifier = "CB1D9F51CD8729A122419A0F"
             BuildableName = "Tabata.app"
             BlueprintName = "Tabata"
             ReferencedContainer = "container:Tabata.xcodeproj">
@@ -70,7 +70,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "94A1BA998316E31820542BB7"
+            BlueprintIdentifier = "CB1D9F51CD8729A122419A0F"
             BuildableName = "Tabata.app"
             BlueprintName = "Tabata"
             ReferencedContainer = "container:Tabata.xcodeproj">

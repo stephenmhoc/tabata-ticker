@@ -104,8 +104,11 @@ add_package_product(project, ios_target, sentry_ref, "Sentry")
 
 asset_ref = project.new_file("Assets.xcassets")
 legacy_icon_refs = Dir["Resources/*.png"].sort.map { |path| project.new_file(path) }
-ios_target.add_resources([asset_ref] + legacy_icon_refs)
-watch_target.add_resources([asset_ref])
+# Each bundle that reads UserDefaults declares why; only the phone reports diagnostics to Sentry.
+ios_privacy_ref = project.new_file("iOS/PrivacyInfo.xcprivacy")
+watch_privacy_ref = project.new_file("Watch/PrivacyInfo.xcprivacy")
+ios_target.add_resources([asset_ref, ios_privacy_ref] + legacy_icon_refs)
+watch_target.add_resources([asset_ref, watch_privacy_ref])
 
 embed_watch_phase = ios_target.new_copy_files_build_phase("Embed Watch Content")
 embed_watch_phase.symbol_dst_subfolder_spec = :products_directory

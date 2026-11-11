@@ -65,7 +65,19 @@ struct TabataConfig: Codable, Equatable, Sendable {
 
 enum TabataClock {
     static func text(seconds: Int) -> String {
-        String(format: "%d:%02d", seconds / 60, seconds % 60)
+        guard seconds >= 3600 else {
+            return String(format: "%d:%02d", seconds / 60, seconds % 60)
+        }
+
+        return String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+    }
+
+    // Written out in words, so VoiceOver reads "3 minutes, 50 seconds" rather than "3 colon 50".
+    static func spokenText(seconds: Int) -> String {
+        // Pinned to English because the sentences it goes into are not localized yet.
+        Duration.seconds(seconds).formatted(
+            .units(allowed: [.hours, .minutes, .seconds], width: .wide).locale(Locale(identifier: "en_US"))
+        )
     }
 
     // A phase under a minute drops the "0:", so the digits can fill the screen.
@@ -76,7 +88,9 @@ enum TabataClock {
 
 struct TabataPreset: Codable, Equatable, Identifiable, Sendable {
     static let defaultID = "classic"
-    static let classic = TabataPreset(id: defaultID, config: .classic, isDefault: true)
+    // Named so Siri and the preset menu have a word to say. Only the name is new: the id, which is
+    // what is stored and synced, is unchanged, and a watch build that predates it uses its own name.
+    static let classic = TabataPreset(id: defaultID, config: .classic, isDefault: true, customName: "Classic")
     static let maxNameLength = 24
 
     var id: String
@@ -414,7 +428,22 @@ struct TabataState: Codable, Equatable, Sendable {
             return max(0, phaseDuration)
         }
 
-        return max(0, phaseDuration - now.timeIntervalSince(phaseStartedAt))
+        // The phone's and the watch's clocks can disagree, which would otherwise show a start time
+        // still in the future as more than the whole phase.
+        return min(phaseDuration, max(0, phaseDuration - now.timeIntervalSince(phaseStartedAt)))
+    }
+
+    // How long a running timer can wait before its next tick, so it wakes just after the displayed
+    // second changes rather than polling: beeps, digits and haptics then land on the second.
+    func nextTickDelay(at now: Date) -> TimeInterval {
+        // A phase that starts in the future (the other device's clock is ahead) shows its whole
+        // length until it does, so there is nothing to tick for before then.
+        if isRunning, let phaseStartedAt, phaseStartedAt > now {
+            return phaseStartedAt.timeIntervalSince(now) + 0.005
+        }
+
+        let remaining = remaining(at: now)
+        return max(0.02, remaining - remaining.rounded(.down) + 0.005)
     }
 
     // How much of the current phase is left, from 1 down to 0. Idle and finished screens stay full.
@@ -557,6 +586,13 @@ struct TabataPresentation: Equatable, Sendable {
             watchRoundText = "\(state.round) / \(state.config.rounds)"
         }
 
+        // The title and colour both say PAUSED, so the round line keeps the phase that was paused.
+        if isPaused {
+            let phaseName = state.phase == .work ? "Work" : "Rest"
+            phoneRoundText = "\(phaseName) · \(phoneRoundText)"
+            watchRoundText = "\(phaseName) · \(watchRoundText)"
+        }
+
         switch state.phase {
         case .countdown:
             nextText = "First up: Work \(config.workSeconds)s"
@@ -596,6 +632,24 @@ struct TabataPresentation: Equatable, Sendable {
                 title = "DONE"
                 background = .complete
             }
+        }
+    }
+}
+
+extension TabataPresentation {
+    // What VoiceOver reads for the clock: the whole workout on the home screen, the summary once it
+    // is done, and otherwise the time left in the phase.
+    static func clockAccessibilityValue(for state: TabataState, remainingSeconds: Int) -> String {
+        let config = state.config
+        let presentation = TabataPresentation(state: state)
+
+        switch state.phase {
+        case .idle:
+            return "\(TabataClock.spokenText(seconds: Int(config.totalDuration.rounded()))) total, \(config.roundsText)"
+        case .complete:
+            return "\(config.roundsText), \(TabataClock.spokenText(seconds: Int(config.totalDuration.rounded())))"
+        case .countdown, .work, .rest:
+            return "\(TabataClock.spokenText(seconds: remainingSeconds)), \(presentation.phoneRoundText)"
         }
     }
 }
@@ -941,6 +995,32 @@ struct WatchCommandPayload: Codable, Sendable {
         }
 
         return now.timeIntervalSince(issuedAt) <= Self.maxAge
+    }
+
+    // A late start, pause or resume means the watch ran a workout on its own while out of reach.
+    // If the phone has no workout of its own, its idle state would only wipe that one out. Anything
+    // else the watch did alone is corrected by the phone's state.
+    func correctsWatchWhenStale(phoneState: TabataState) -> Bool {
+        switch command {
+        case .start, .pause, .resume:
+            phoneState.phase == .countdown || phoneState.isWorkoutPhase
+        case .reset, .setSoundsEnabled, .selectPreset:
+            true
+        }
+    }
+}
+
+enum TabataSyncPolicy {
+    // A workout the watch started that the phone never took up (the phone was out of reach) must not
+    // be wiped by the phone's idle or finished state, which it sends whenever it launches or changes
+    // a setting. A phone that is running a workout itself still wins, and once the watch's workout
+    // ends or is reset everything is accepted again.
+    static func watchAccepts(_ phoneState: TabataState, watchState: TabataState, watchStartedAlone: Bool) -> Bool {
+        guard watchStartedAlone, watchState.phase == .countdown || watchState.isWorkoutPhase else {
+            return true
+        }
+
+        return phoneState.phase == .countdown || phoneState.isWorkoutPhase
     }
 }
 

@@ -2,37 +2,33 @@ import SwiftUI
 
 private enum ContentRoute: Hashable {
     case settings
-    case createPreset
-    case editPreset(String)
+}
+
+// Creating and editing a preset are both a sheet over whatever is showing, with Cancel and Save in
+// its toolbar, so neither leaves the screen it was started from.
+private enum PresetEditorRoute: Identifiable {
+    case create
+    case edit(String)
+
+    var id: String {
+        presetID ?? "new"
+    }
 
     var presetID: String? {
         switch self {
-        case .settings, .createPreset:
+        case .create:
             nil
-        case .editPreset(let presetID):
+        case .edit(let presetID):
             presetID
         }
     }
 
     var title: String {
         switch self {
-        case .settings:
-            "Settings"
-        case .createPreset:
+        case .create:
             "New Preset"
-        case .editPreset:
+        case .edit:
             "Edit Preset"
-        }
-    }
-
-    var saveTitle: String {
-        switch self {
-        case .settings:
-            ""
-        case .createPreset:
-            "Create Preset"
-        case .editPreset:
-            "Save Preset"
         }
     }
 }
@@ -40,9 +36,11 @@ private enum ContentRoute: Hashable {
 struct ContentView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.scenePhase) private var scenePhase
     private let viewModel: WorkoutViewModel
     @State private var path: [ContentRoute] = []
+    @State private var editorRoute: PresetEditorRoute?
 
     // Required rather than defaulted: a default would quietly build a second view model, and with it
     // a second engine and a second WatchConnectivity delegate.
@@ -61,10 +59,6 @@ struct ContentView: View {
                     let isWide = proxy.size.width > proxy.size.height * 1.15
 
                     VStack(spacing: metrics.verticalSpacing) {
-                        if showsHeader {
-                            header
-                        }
-
                         if isWide {
                             HStack(spacing: metrics.verticalSpacing) {
                                 clock(in: CGSize(width: proxy.size.width * 0.58, height: proxy.size.height))
@@ -103,9 +97,25 @@ struct ContentView: View {
                 }
             }
             .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar {
+                if showsHeader {
+                    if viewModel.state.phase == .idle {
+                        ToolbarItem(placement: .topBarLeading) {
+                            presetMenu
+                        }
+                    }
+
+                    ToolbarItem(placement: .topBarTrailing) {
+                        settingsButton
+                    }
+                }
+            }
             .navigationDestination(for: ContentRoute.self) { route in
                 screen(for: route)
             }
+        }
+        .sheet(item: $editorRoute) { route in
+            presetEditorScreen(for: route)
         }
         .tint(.white.opacity(0.86))
         .preferredColorScheme(.dark)
@@ -120,9 +130,10 @@ struct ContentView: View {
     }
 
     // The phase's colour drains away as its time runs out, so how long is left reads from across
-    // the room without seeing a digit. Reduce Motion keeps the screen full.
+    // the room without seeing a digit. Reduce Motion steps it once a second instead of sliding.
     private var phaseBackdrop: some View {
         let state = viewModel.state
+        let now = viewModel.now
         let gradient = LinearGradient(colors: backgroundColors, startPoint: .topLeading, endPoint: .bottomTrailing)
 
         return ZStack {
@@ -132,7 +143,7 @@ struct ContentView: View {
             // Drawn from the display's own clock, because the workout's tick is far too coarse and
             // uneven to animate from.
             TimelineView(.animation(paused: !state.isRunning || reduceMotion)) { context in
-                let fraction = reduceMotion ? 1 : state.phaseFraction(at: context.date)
+                let fraction = state.phaseFraction(at: reduceMotion ? now : context.date)
 
                 gradient
                     .mask(alignment: .bottom) {
@@ -174,8 +185,6 @@ struct ContentView: View {
         switch route {
         case .settings:
             settingsScreen
-        case .createPreset, .editPreset:
-            presetEditorScreen(for: route)
         }
     }
 
@@ -200,7 +209,7 @@ struct ContentView: View {
                 presets: viewModel.presets,
                 canManageCustomPresets: viewModel.canManageCustomPresets,
                 onEditPreset: { preset in
-                    path.append(.editPreset(preset.id))
+                    editorRoute = .edit(preset.id)
                 },
                 onDeletePreset: { preset in
                     viewModel.deletePreset(id: preset.id)
@@ -208,48 +217,56 @@ struct ContentView: View {
             )
             .frame(maxWidth: metrics.contentMaxWidth)
             .padding(.horizontal, metrics.horizontalPadding)
-            .padding(.vertical, metrics.verticalPadding)
         }
+        .navigationTitle("Settings")
+        .navigationBarTitleDisplayMode(.large)
         .toolbarBackground(.hidden, for: .navigationBar)
     }
 
-    private func presetEditorScreen(for route: ContentRoute) -> some View {
+    private func presetEditorScreen(for route: PresetEditorRoute) -> some View {
         let preset = route.presetID.flatMap { id in viewModel.presets.first { $0.id == id } }
         let initialConfig = preset?.config ?? .classic
 
-        return ZStack {
-            LinearGradient(colors: backgroundColors, startPoint: .topLeading, endPoint: .bottomTrailing)
-                .ignoresSafeArea()
+        return NavigationStack {
+            ZStack {
+                LinearGradient(colors: backgroundColors, startPoint: .topLeading, endPoint: .bottomTrailing)
+                    .ignoresSafeArea()
 
-            PresetEditorView(
-                title: route.title,
-                saveTitle: route.saveTitle,
-                initialConfig: initialConfig,
-                initialName: preset?.customName,
-                existingPresetID: preset?.id,
-                canCreatePreset: viewModel.canCreatePreset,
-                onSave: { config, name in
-                    let didSave: Bool
-                    switch route {
-                    case .settings:
-                        didSave = false
-                    case .createPreset:
-                        didSave = viewModel.createPreset(config: config, name: name)
-                    case .editPreset(let presetID):
-                        didSave = viewModel.updatePreset(id: presetID, config: config, name: name)
-                    }
+                PresetEditorView(
+                    initialConfig: initialConfig,
+                    initialName: preset?.customName,
+                    existingPresetID: preset?.id,
+                    canCreatePreset: viewModel.canCreatePreset,
+                    onSave: { config, name in
+                        let didSave: Bool
+                        switch route {
+                        case .create:
+                            didSave = viewModel.createPreset(config: config, name: name)
+                        case .edit(let presetID):
+                            didSave = viewModel.updatePreset(id: presetID, config: config, name: name)
+                        }
 
-                    if didSave {
-                        path.removeLast()
+                        if didSave {
+                            editorRoute = nil
+                        }
+                        return didSave
                     }
-                    return didSave
-                }
-            )
-            .frame(maxWidth: metrics.contentMaxWidth)
-            .padding(.horizontal, metrics.horizontalPadding)
-            .padding(.vertical, metrics.verticalPadding)
+                )
+                .frame(maxWidth: metrics.contentMaxWidth)
+                .padding(.horizontal, metrics.horizontalPadding)
+            }
+            .navigationTitle(route.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar)
         }
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .tint(.white.opacity(0.86))
+        .preferredColorScheme(.dark)
+    }
+
+    // Only while the timer is in front, so Space can't start a workout from under the editor sheet
+    // or Settings.
+    private var shortcutsAreActive: Bool {
+        path.isEmpty && editorRoute == nil
     }
 
     // A running workout shows nothing that can't be used mid-exercise.
@@ -257,28 +274,13 @@ struct ContentView: View {
         !viewModel.state.isRunning
     }
 
-    private var header: some View {
-        HStack {
-            if viewModel.state.phase == .idle {
-                presetMenu
-            }
-
-            Spacer()
-
-            Button {
-                withAnimation(.smooth(duration: 0.28)) {
-                    path.append(.settings)
-                }
-            } label: {
-                Image(systemName: "gearshape")
-                    .font(metrics.settingsButtonFont)
-                    .frame(width: metrics.settingsButtonSize, height: metrics.settingsButtonSize)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.white.opacity(0.86))
-            .accessibilityLabel("Settings")
+    private var settingsButton: some View {
+        Button {
+            path.append(.settings)
+        } label: {
+            Label("Settings", systemImage: "gearshape")
         }
+        .keyboardShortcut(shortcutsAreActive ? KeyboardShortcut(",") : nil)
     }
 
     private var presetMenu: some View {
@@ -295,12 +297,13 @@ struct ContentView: View {
                 Divider()
 
                 Button {
-                    path.append(.createPreset)
+                    editorRoute = .create
                 } label: {
                     Label("New Preset", systemImage: "plus")
                 }
             }
         } label: {
+            // One line at every text size: wrapping would split a name like "20/10/8" mid-token.
             HStack(spacing: 6) {
                 Image(systemName: "timer")
                     .font(.headline.weight(.bold))
@@ -308,15 +311,14 @@ struct ContentView: View {
                 Text(viewModel.selectedPreset.name)
                     .font(.headline.weight(.bold))
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
 
                 Image(systemName: "chevron.down")
                     .font(.caption.weight(.bold))
             }
-            .frame(minWidth: 116, minHeight: metrics.settingsButtonSize)
-            .contentShape(Capsule())
+            .foregroundStyle(glassControlForeground)
         }
-        .buttonStyle(.glass)
-        .foregroundStyle(glassControlForeground)
         .accessibilityLabel("Preset")
         .accessibilityValue(viewModel.selectedPreset.name)
     }
@@ -340,6 +342,7 @@ struct ContentView: View {
                 Image(systemName: "checkmark")
                     .font(.system(size: fontSize * 0.7, weight: .black, design: .rounded))
                     .symbolEffect(.bounce, value: viewModel.state.phase)
+                    .symbolEffectsRemoved(reduceMotion)
                     .transition(.scale(scale: 0.4).combined(with: .opacity))
             } else {
                 Text(timeText)
@@ -364,28 +367,34 @@ struct ContentView: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(presentation.title)
-        .accessibilityValue("\(remainingSeconds) seconds, \(presentation.phoneRoundText)")
+        .accessibilityValue(TabataPresentation.clockAccessibilityValue(for: viewModel.state, remainingSeconds: remainingSeconds))
         .accessibilityAddTraits(.updatesFrequently)
     }
 
     private var roundDetails: some View {
         VStack(spacing: 12) {
+            // Wraps, centred, at large text sizes, and shrinks rather than truncating when the
+            // screen runs out of height.
             Text(presentation.phoneRoundText)
                 .font(metrics.roundFont)
                 .foregroundStyle(.white.opacity(0.9))
                 .monospacedDigit()
+                .multilineTextAlignment(.center)
+                .minimumScaleFactor(0.5)
 
             RoundPips(
                 total: viewModel.state.config.rounds,
                 completed: viewModel.state.completedRounds,
-                isOnRound: viewModel.state.phase == .work
+                isOnRound: viewModel.state.phase == .work,
+                isContrastIncreased: colorSchemeContrast == .increased
             )
             .frame(maxWidth: metrics.controlsMaxWidth)
 
             if let nextText = presentation.nextText {
                 Text(nextText)
                     .font(.footnote.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(.white.opacity(colorSchemeContrast == .increased ? 1 : 0.85))
+                    .multilineTextAlignment(.center)
                     .contentTransition(.opacity)
             }
         }
@@ -396,7 +405,7 @@ struct ContentView: View {
     private var controls: some View {
         VStack(spacing: 12) {
             primaryActionButton
-                .keyboardShortcut(.space, modifiers: [])
+                .keyboardShortcut(shortcutsAreActive ? KeyboardShortcut(.space, modifiers: []) : nil)
 
             if presentation.showsReset {
                 Button {
@@ -407,6 +416,7 @@ struct ContentView: View {
                 }
                 .buttonStyle(.glassProminent)
                 .foregroundStyle(.black)
+                .keyboardShortcut(shortcutsAreActive ? KeyboardShortcut("r") : nil)
             }
         }
         .font(metrics.primaryButtonFont)
@@ -510,6 +520,7 @@ private struct RoundPips: View {
     let total: Int
     let completed: Int
     let isOnRound: Bool
+    let isContrastIncreased: Bool
 
     var body: some View {
         HStack(spacing: total > 16 ? 3 : 6) {
@@ -527,6 +538,12 @@ private struct RoundPips: View {
             return 1
         }
 
-        return index == completed && isOnRound ? 0.6 : 0.22
+        // Rounds still to come stay faint so the finished ones stand out, unless the reader has asked
+        // for more contrast.
+        if index == completed && isOnRound {
+            return isContrastIncreased ? 0.8 : 0.6
+        }
+
+        return isContrastIncreased ? 0.45 : 0.22
     }
 }

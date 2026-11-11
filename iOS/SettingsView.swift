@@ -1,55 +1,52 @@
 import SwiftUI
+import UIKit
 
 struct SettingsView: View {
     @Binding var soundsEnabled: Bool
     @Binding var hapticsEnabled: Bool
     @Binding var startCountdownEnabled: Bool
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     let presets: [TabataPreset]
     let canManageCustomPresets: Bool
     let onEditPreset: (TabataPreset) -> Void
     let onDeletePreset: (TabataPreset) -> Void
 
+    // An iPad has no haptic engine and can't pair an Apple Watch, so the switch would do nothing there.
+    private let showsHaptics = UIDevice.current.userInterfaceIdiom == .phone
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                Text("Settings")
-                    .font(.system(.largeTitle, design: .rounded).weight(.black))
-                    .foregroundStyle(.white)
-
                 Toggle(isOn: $soundsEnabled) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Enable Sounds")
-                            .font(.headline)
-
-                        Text(soundsEnabled ? "On" : "Off")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.7))
-                    }
+                    Text("Sounds")
+                        .font(.headline)
                 }
                 .tint(.green)
                 .foregroundStyle(.white)
 
-                Toggle(isOn: $hapticsEnabled) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Haptic Feedback")
-                            .font(.headline)
+                if showsHaptics {
+                    Toggle(isOn: $hapticsEnabled) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Haptics")
+                                .font(.headline)
 
-                        Text(hapticsEnabled ? "On" : "Off")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.7))
+                            Text("iPhone and Apple Watch")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white.opacity(secondaryOpacity))
+                        }
                     }
+                    .tint(.green)
+                    .foregroundStyle(.white)
                 }
-                .tint(.green)
-                .foregroundStyle(.white)
 
                 Toggle(isOn: $startCountdownEnabled) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Start Countdown before Workout")
+                        Text("Start Countdown")
                             .font(.headline)
 
-                        Text(startCountdownEnabled ? "5 seconds" : "Off")
+                        Text("5 seconds before the first round")
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.7))
+                            .foregroundStyle(.white.opacity(secondaryOpacity))
                     }
                 }
                 .tint(.green)
@@ -64,6 +61,10 @@ struct SettingsView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private var secondaryOpacity: Double {
+        colorSchemeContrast == .increased ? 1 : 0.85
     }
 }
 
@@ -85,6 +86,8 @@ private struct PresetSettingsSection: View {
                     .font(.title2.weight(.black))
             }
             .foregroundStyle(.white)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
 
             VStack(spacing: 0) {
                 ForEach(Array(presets.enumerated()), id: \.element.id) { index, preset in
@@ -123,6 +126,7 @@ private struct PresetSettingsRow: View {
     let onDelete: () -> Void
 
     @State private var isConfirmingDelete = false
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     var body: some View {
         HStack(spacing: 14) {
@@ -133,7 +137,7 @@ private struct PresetSettingsRow: View {
 
                 Text(statusText)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.68))
+                    .foregroundStyle(.white.opacity(colorSchemeContrast == .increased ? 1 : 0.85))
             }
 
             Spacer(minLength: 12)
@@ -149,7 +153,7 @@ private struct PresetSettingsRow: View {
                     Button(action: onEdit) {
                         Image(systemName: "pencil")
                             .font(.headline.weight(.bold))
-                            .frame(width: 42, height: 42)
+                            .frame(width: 44, height: 44)
                     }
                     .buttonStyle(.glass)
                     .foregroundStyle(glassControlForeground)
@@ -160,7 +164,7 @@ private struct PresetSettingsRow: View {
                     } label: {
                         Image(systemName: "trash")
                             .font(.headline.weight(.bold))
-                            .frame(width: 42, height: 42)
+                            .frame(width: 44, height: 44)
                     }
                     .buttonStyle(.glass)
                     .foregroundStyle(glassControlForeground)

@@ -4,6 +4,7 @@ import PackageDescription
 
 let package = Package(
     name: "TabataCorePackage",
+    platforms: [.macOS(.v13)],
     products: [
         .library(name: "TabataCore", targets: ["TabataCore"])
     ],

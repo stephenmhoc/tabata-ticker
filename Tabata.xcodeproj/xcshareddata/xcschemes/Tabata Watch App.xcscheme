@@ -14,7 +14,7 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "024414ABB2436F32F2CBB801"
+               BlueprintIdentifier = "A4C514AF1D8922E14FAB1DFD"
                BuildableName = "Tabata Watch App.app"
                BlueprintName = "Tabata Watch App"
                ReferencedContainer = "container:Tabata.xcodeproj">
@@ -30,7 +30,7 @@
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "024414ABB2436F32F2CBB801"
+            BlueprintIdentifier = "A4C514AF1D8922E14FAB1DFD"
             BuildableName = "Tabata Watch App.app"
             BlueprintName = "Tabata Watch App"
             ReferencedContainer = "container:Tabata.xcodeproj">
@@ -53,7 +53,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "024414ABB2436F32F2CBB801"
+            BlueprintIdentifier = "A4C514AF1D8922E14FAB1DFD"
             BuildableName = "Tabata Watch App.app"
             BlueprintName = "Tabata Watch App"
             ReferencedContainer = "container:Tabata.xcodeproj">
@@ -70,7 +70,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "024414ABB2436F32F2CBB801"
+            BlueprintIdentifier = "A4C514AF1D8922E14FAB1DFD"
             BuildableName = "Tabata Watch App.app"
             BlueprintName = "Tabata Watch App"
             ReferencedContainer = "container:Tabata.xcodeproj">

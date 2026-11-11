@@ -239,7 +239,7 @@ final class TabataCoreTests: XCTestCase {
         )
         let catalog = TabataPresetCatalog(customPresets: [custom], selectedID: "custom")
 
-        XCTAssertEqual(catalog.presets.map(\.name), ["20/10/8", "40/20/5"])
+        XCTAssertEqual(catalog.presets.map(\.name), ["Classic", "40/20/5"])
         XCTAssertEqual(catalog.selectedPreset, custom)
     }
 
@@ -411,7 +411,7 @@ final class TabataCoreTests: XCTestCase {
 
         let decoded = TabataState.catalogFromPayloadDictionary(payload)
 
-        XCTAssertEqual(decoded?.presets.map(\.name), ["20/10/8", "45/15/6"])
+        XCTAssertEqual(decoded?.presets.map(\.name), ["Classic", "45/15/6"])
         XCTAssertEqual(decoded?.selectedID, "custom")
         XCTAssertEqual(TabataState.fromPayloadDictionary(payload), TabataState.idle())
     }
@@ -484,6 +484,8 @@ final class TabataCoreTests: XCTestCase {
         let paused = TabataPresentation(state: engine.state)
 
         XCTAssertEqual(paused.title, "PAUSED")
+        XCTAssertEqual(paused.phoneRoundText, "Work · Round 1 of 8")
+        XCTAssertEqual(paused.watchRoundText, "Work · 1 / 8")
         XCTAssertEqual(paused.primaryButtonTitle, "Resume")
         XCTAssertTrue(paused.isPrimaryButtonProminent)
         XCTAssertTrue(paused.showsReset)
@@ -588,6 +590,130 @@ final class TabataCoreTests: XCTestCase {
     func testClockDropsTheMinutesUnderAMinute() {
         XCTAssertEqual(TabataClock.compactText(seconds: 20), "20")
         XCTAssertEqual(TabataClock.compactText(seconds: 75), "1:15")
+    }
+
+    func testClockShowsHoursFromAnHourUp() {
+        XCTAssertEqual(TabataClock.text(seconds: 3_599), "59:59")
+        XCTAssertEqual(TabataClock.text(seconds: 3_600), "1:00:00")
+        XCTAssertEqual(TabataClock.text(seconds: 17_700), "4:55:00")
+        XCTAssertEqual(TabataClock.compactText(seconds: 3_725), "1:02:05")
+    }
+
+    func testDefaultPresetIsNamedClassicAndKeepsItsID() {
+        XCTAssertEqual(TabataPreset.classic.name, "Classic")
+        XCTAssertEqual(TabataPreset.classic.timingText, "20/10/8")
+        XCTAssertEqual(TabataPreset.classic.id, "classic")
+
+        // A selection stored before the rename still finds the default preset.
+        let defaults = UserDefaults(suiteName: "TabataCoreTests.classicName")!
+        defaults.removePersistentDomain(forName: "TabataCoreTests.classicName")
+        defaults.set("classic", forKey: "tabataPreset.selectedPresetID")
+
+        XCTAssertEqual(TabataPresetStore(defaults: defaults).loadCatalog().selectedPreset, .classic)
+    }
+
+    func testRemainingNeverExceedsThePhaseWhenTheClocksDisagree() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        var state = TabataState.idle()
+        state.phase = .rest
+        state.round = 1
+        state.isRunning = true
+        state.pausedRemaining = nil
+        state.phaseDuration = 10
+        // Started "in the future", as a payload from a device whose clock runs ahead looks.
+        state.phaseStartedAt = now.addingTimeInterval(0.8)
+
+        XCTAssertEqual(state.remaining(at: now), 10)
+        XCTAssertEqual(state.phaseFraction(at: now), 1)
+    }
+
+    func testNextTickLandsJustAfterTheSecondChanges() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        var engine = TabataEngine()
+        engine.start(now: start)
+
+        XCTAssertEqual(engine.state.nextTickDelay(at: start.addingTimeInterval(0.3)), 0.705, accuracy: 0.0001)
+        // Right on a boundary it does not wait a whole second, and it never spins.
+        XCTAssertEqual(engine.state.nextTickDelay(at: start.addingTimeInterval(1)), 0.02, accuracy: 0.0001)
+
+        let woken = start.addingTimeInterval(0.3 + engine.state.nextTickDelay(at: start.addingTimeInterval(0.3)))
+        XCTAssertEqual(Int(ceil(engine.state.remaining(at: woken))), 4)
+
+        // A phase that starts in the future waits for it rather than ticking every 20ms.
+        XCTAssertEqual(engine.state.nextTickDelay(at: start.addingTimeInterval(-0.8)), 0.805, accuracy: 0.0001)
+    }
+
+    func testOnlyALateStartPauseOrResumeLeavesTheWatchAlone() {
+        let idle = TabataState.idle()
+        var engine = TabataEngine()
+        engine.start(now: Date(timeIntervalSince1970: 1_000))
+        let running = engine.state
+
+        for command in [WatchCommand.start, .pause, .resume] {
+            let payload = WatchCommandPayload(command: command)
+            XCTAssertFalse(payload.correctsWatchWhenStale(phoneState: idle), "\(command)")
+            XCTAssertTrue(payload.correctsWatchWhenStale(phoneState: running), "\(command)")
+        }
+
+        for command in [WatchCommand.reset, .selectPreset, .setSoundsEnabled] {
+            XCTAssertTrue(WatchCommandPayload(command: command).correctsWatchWhenStale(phoneState: idle), "\(command)")
+        }
+    }
+
+    func testWatchKeepsAWorkoutItStartedAloneUntilThePhoneRunsOne() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let idle = TabataState.idle()
+        var engine = TabataEngine()
+        engine.start(now: now)
+        let running = engine.state
+        engine.pause(now: now.addingTimeInterval(8))
+        let paused = engine.state
+
+        XCTAssertFalse(TabataSyncPolicy.watchAccepts(idle, watchState: running, watchStartedAlone: true))
+        XCTAssertFalse(TabataSyncPolicy.watchAccepts(idle, watchState: paused, watchStartedAlone: true))
+        // A phone left on DONE from an earlier workout doesn't take over either.
+        var phoneEngine = TabataEngine()
+        phoneEngine.start(now: now)
+        let phoneDone = phoneEngine.tick(now: now.addingTimeInterval(1_000))
+        XCTAssertEqual(phoneDone.phase, .complete)
+        XCTAssertFalse(TabataSyncPolicy.watchAccepts(phoneDone, watchState: running, watchStartedAlone: true))
+        XCTAssertTrue(TabataSyncPolicy.watchAccepts(running, watchState: running, watchStartedAlone: true))
+        XCTAssertTrue(TabataSyncPolicy.watchAccepts(idle, watchState: running, watchStartedAlone: false))
+        XCTAssertTrue(TabataSyncPolicy.watchAccepts(idle, watchState: idle, watchStartedAlone: true))
+
+        // Once the watch's own workout has finished, the phone's state is taken again.
+        engine.resume(now: now)
+        let complete = engine.tick(now: now.addingTimeInterval(1_000))
+        XCTAssertEqual(complete.phase, .complete)
+        XCTAssertTrue(TabataSyncPolicy.watchAccepts(idle, watchState: complete, watchStartedAlone: true))
+    }
+
+    func testClockAccessibilityValueSaysWhatTheScreenShows() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        var engine = TabataEngine(state: .idle(settings: TabataSettings(soundsEnabled: true, hapticsEnabled: true, startCountdownEnabled: false)))
+
+        XCTAssertEqual(
+            TabataPresentation.clockAccessibilityValue(for: engine.state, remainingSeconds: 20),
+            "3 minutes, 50 seconds total, 8 rounds"
+        )
+
+        engine.start(now: start)
+        XCTAssertEqual(
+            TabataPresentation.clockAccessibilityValue(for: engine.state, remainingSeconds: 20),
+            "20 seconds, Round 1 of 8"
+        )
+
+        let long = TabataState.idle(config: .preset(workSeconds: 300, restSeconds: 300, rounds: 30))
+        XCTAssertEqual(
+            TabataPresentation.clockAccessibilityValue(for: long, remainingSeconds: 0),
+            "4 hours, 55 minutes total, 30 rounds"
+        )
+
+        let complete = engine.tick(now: start.addingTimeInterval(300))
+        XCTAssertEqual(
+            TabataPresentation.clockAccessibilityValue(for: complete, remainingSeconds: 0),
+            "8 rounds, 3 minutes, 50 seconds"
+        )
     }
 
     func testToneDataIsAWaveOfTheRightLength() {
